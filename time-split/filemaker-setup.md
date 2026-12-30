@@ -1,7 +1,7 @@
 # Time split: FileMaker setup
 
 Draft. The screen was tested in a browser with sample data. The FileMaker scripts have not been run.
-Check every table and field name, especially `Tier` and `Dep`, which are placeholders.
+Check every table and field name. The estimate fields are `Tier` and `Exp_Dep`; the time-record matching fields (`EMP`, `Department`) still need confirming.
 
 ## Add to Estimate
 
@@ -13,7 +13,7 @@ Check every table and field name, especially `Tier` and `Dep`, which are placeho
 
 ## Matching
 
-Time matches an estimate line on Code, Type, Tier and Dep. Wage Type `S` = `Labor`, `O` = `Labor OT`, `D` = `Labor DT` (confirm the `D`).
+Time matches an estimate line on Code, Type, Tier and Dep (`Exp_Dep` against `Department`). Wage Type `S` = `Labor`, `O` = `Labor OT`, `D` = `Labor DT` (confirm the `D`).
 Bundled `~~` lines are left out. Only groups with more than one line appear.
 
 ## Script: Time Split: Load
@@ -24,10 +24,10 @@ Set Variable [ $us ; Char ( 31 ) ]
 Set Variable [ $rs ; Char ( 30 ) ]
 
 Set Variable [ $lines ; ExecuteSQL (
-  "SELECT \"Code\", \"Type Code\", \"Tier\", \"Dep\", \"PrimaryKey\", \"Block\", \"Item\", \"Qty\", \"Qty_Split\", \"id_InvFinal\"
+  "SELECT \"Code\", \"Type Code\", \"Tier\", \"Exp_Dep\", \"PrimaryKey\", \"Block\", \"Item\", \"Qty\", \"Qty_Split\", \"id_InvFinal\"
    FROM \"Estimate\" WHERE \"WO_Number\" = ? AND \"Type Code\" IN ('Labor','Labor OT','Labor DT')
    AND (\"Block\" IS NULL OR \"Block\" <> '~~')
-   ORDER BY \"Code\", \"Type Code\", \"Tier\", \"Dep\", \"Block\"" ; $us ; $rs ; $wo ) ]
+   ORDER BY \"Code\", \"Type Code\", \"Tier\", \"Exp_Dep\", \"Block\"" ; $us ; $rs ; $wo ) ]
 Set Variable [ $time ; ExecuteSQL (
   "SELECT \"Sub Code\", \"Wage Type\", \"EMP\", \"Department\", \"Date\", \"Name\", \"Hrs\"
    FROM \"Production Labor Current\" WHERE \"id_WO\" = ?
