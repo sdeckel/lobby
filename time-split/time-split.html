@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Split time across blocks</title>
+<style>
+  body{font:14px -apple-system,Helvetica,Arial,sans-serif;margin:16px;color:#1d1d1f;background:#f5f5f7}
+  h1{font-size:18px;margin:0 0 12px}
+  section{background:#fff;border:1px solid #ddd;border-radius:8px;padding:12px 14px;margin-bottom:12px}
+  h2{font-size:15px;margin:0 0 8px}
+  table{border-collapse:collapse;width:100%}
+  th,td{text-align:right;padding:4px 8px;border-bottom:1px solid #eee}
+  th:nth-child(-n+2),td:nth-child(-n+2){text-align:left}
+  input{width:80px;text-align:right;font:inherit;padding:2px 4px}
+  .bar{display:flex;gap:10px;align-items:center;margin-top:10px;flex-wrap:wrap}
+  .status{flex:1;font-weight:600}
+  .bad{color:#b00020}.ok{color:#1b6e2e}
+  button{font:inherit;padding:5px 12px}
+  details{margin-top:8px;color:#555}
+  .warn{border-color:#d9a400}
+</style>
+</head>
+<body>
+<h1 id="title">Loading…</h1>
+<div id="root"></div>
+<script>
+"use strict";
+// Hours are handled as whole hundredths so totals tie out exactly.
+const toC = h => Math.round(Number(h) * 100);
+const fmt = c => (c / 100).toFixed(2);
+
+// Share total in proportion to weights; leftover hundredths go to the largest remainders.
+function proportional(total, weights) {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (sum <= 0) return weights.map(() => 0);
+  const raw = weights.map(w => total * w / sum);
+  const out = raw.map(Math.floor);
+  let left = total - out.reduce((a, b) => a + b, 0);
+  raw.map((r, i) => [r - out[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1])
+     .forEach(([, i]) => { if (left > 0) { out[i]++; left--; } });
+  return out;
+}
+
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text !== undefined) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function row(cells, tag) {
+  const tr = el("tr");
+  cells.forEach(c => {
+    const td = el(tag || "td");
+    if (c instanceof Node) td.append(c); else td.textContent = c;
+    tr.append(td);
+  });
+  return tr;
+}
+
+function defaults(g) {
+  const actual = toC(g.actual);
+  const fixed = g.lines.map(l => l.locked ? toC(l.split || 0) : null);
+  const open = actual - fixed.reduce((a, v) => a + (v || 0), 0);
+  const shares = proportional(Math.max(open, 0), g.lines.map(l => l.locked ? 0 : toC(l.est)));
+  return g.lines.map((l, i) => l.locked ? fixed[i] : shares[i]);
+}
+
+function card(wo, g) {
+  const sec = el("section");
+  sec.dataset.code = g.code;
+  sec.append(el("h2", `Code ${g.code} · ${g.type} · Tier ${g.tier} · Dep ${g.dep} · ${fmt(toC(g.actual))} hrs logged`));
+  const table = el("table");
+  table.append(row(["Block", "Item", "Estimate", "Actual split", "Billed hrs"], "th"));
+
+  // A saved split is reused only if every line has one and it still equals the logged total.
+  const saved = g.lines.every(l => l.split !== null && l.split !== undefined && l.split !== "")
+    && g.lines.reduce((a, l) => a + toC(l.split), 0) === toC(g.actual);
+  const start = saved ? g.lines.map(l => toC(l.split)) : defaults(g);
+
+  const inputs = [], billed = [];
+  g.lines.forEach((l, i) => {
+    const input = el("input");
+    input.type = "number"; input.step = "0.25"; input.min = "0";
+    input.value = fmt(start[i]); input.disabled = !!l.locked;
+    input.setAttribute("aria-label", `Hours for block ${l.block}`);
+    const b = el("span");
+    inputs.push(input); billed.push(b);
+    table.append(row([l.block, l.item + (l.locked ? " (invoiced, locked)" : ""), fmt(toC(l.est)), input, b]));
+  });
+  sec.append(table);
+
+  if (g.entries && g.entries.length) {
+    const d = el("details");
+    d.append(el("summary", "Who logged this time"));
+    const t = el("table");
+    t.append(row(["Date", "Name", "Hours"], "th"));
+    g.entries.forEach(e => t.append(row([e.date, e.name, fmt(toC(e.hrs))])));
+    d.append(t); sec.append(d);
+  }
+
+  const bar = el("div", undefined, "bar");
+  const status = el("span", "", "status");
+  const reset = el("button", "Split by estimate");
+  const save = el("button", "Save split");
+  bar.append(status, reset, save); sec.append(bar);
+
+  function update() {
+    let sum = 0, bill = 0, valid = true;
+    inputs.forEach((n, i) => {
+      const v = Number(n.value);
+      if (n.value === "" || !(v >= 0)) valid = false;
+      const c = valid ? toC(v) : 0;
+      sum += c;
+      const b = Math.max(c, toC(g.lines[i].est));
+      bill += b; billed[i].textContent = fmt(b);
+    });
+    const left = toC(g.actual) - sum;
+    const done = valid && left === 0;
+    status.textContent = !valid ? "Enter zero or more hours on every line"
+      : left > 0 ? `${fmt(left)} hrs still to assign`
+      : left < 0 ? `${fmt(-left)} hrs too many`
+      : `All hours assigned · bills ${fmt(bill)} hrs`;
+    status.className = "status " + (done ? "ok" : "bad");
+    save.disabled = !done;
+  }
+  inputs.forEach(n => n.addEventListener("input", () => { save.textContent = "Save split"; update(); }));
+  reset.onclick = () => { defaults(g).forEach((c, i) => inputs[i].value = fmt(c)); save.textContent = "Save split"; update(); };
+  save.onclick = () => {
+    const payload = JSON.stringify({ wo, code: g.code, type: g.type, tier: g.tier, dep: g.dep,
+      lines: g.lines.map((l, i) => ({ id: l.id, split: toC(inputs[i].value) / 100 })) });
+    if (window.FileMaker) { save.textContent = "Saving…"; window.FileMaker.PerformScript("Time Split: Save", payload); }
+    else { window.lastSaved = payload; save.textContent = "Preview only, not saved"; }
+  };
+  update();
+  return sec;
+}
+
+// Called by FileMaker (Perform JavaScript in Web Viewer).
+window.loadData = function (json) {
+  const data = typeof json === "string" ? JSON.parse(json) : json;
+  document.getElementById("title").textContent = `WO ${data.wo}: split time across blocks`;
+  const root = document.getElementById("root");
+  root.replaceChildren();
+  if (data.unmatched && data.unmatched.length) {
+    const sec = el("section", undefined, "warn");
+    sec.append(el("h2", "Logged time with no matching estimate line"));
+    const t = el("table");
+    t.append(row(["Code", "Type / Tier / Dep", "Hours"], "th"));
+    data.unmatched.forEach(u => t.append(row([u.code, `${u.type} / ${u.tier} / ${u.dep}`, fmt(toC(u.hrs))])));
+    sec.append(t); root.append(sec);
+  }
+  data.groups.forEach(g => root.append(card(data.wo, g)));
+  if (!data.groups.length) root.append(el("p", "No codes on this order span more than one line."));
+};
+// Called by the save script.
+window.saveResult = function (code, type, tier, dep, message) {
+  if (message === "OK") {
+    document.querySelectorAll("section").forEach(s => {
+      const h = s.querySelector("h2").textContent;
+      if (h.startsWith(`Code ${code} · ${type} · Tier ${tier} · Dep ${dep} ·`))
+        s.querySelector(".bar button:last-child").textContent = "Saved";
+    });
+  } else alert(message);
+};
+
+// Ask FileMaker for data once its bridge exists.
+let tries = 0;
+(function ready() {
+  if (window.FileMaker) window.FileMaker.PerformScript("Time Split: Load", "");
+  else if (++tries < 40) setTimeout(ready, 50);
+  else document.getElementById("title").textContent = "No FileMaker connection";
+})();
+</script>
+</body>
+</html>
